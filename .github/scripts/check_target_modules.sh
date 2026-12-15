@@ -46,6 +46,8 @@ check_module BR2_PACKAGE_XIONGMAI_OSDRV_XM530 xiongmai/sdio0_sd.ko
 check_module BR2_PACKAGE_XIONGMAI_OSDRV_XM530V200 xiongmai/hevc.ko
 
 if [ "$fail" -ne 0 ]; then
+check_module BR2_PACKAGE_AIC8800_OPENIPC extra/aic8800_fdrv/aic8800.ko
+check_module BR2_PACKAGE_AIC8800_OPENIPC extra/aic_load_fw/aic_load_fw.ko
 	echo "check_target_modules: regression detected" >&2
 	exit 1
 fi
