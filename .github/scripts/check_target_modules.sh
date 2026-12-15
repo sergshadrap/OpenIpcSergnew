@@ -46,10 +46,10 @@ check_module BR2_PACKAGE_XIONGMAI_OSDRV_XM530 xiongmai/sdio0_sd.ko
 check_module BR2_PACKAGE_XIONGMAI_OSDRV_XM530V200 xiongmai/hevc.ko
 
 echo "===== AIC8800 package staging ====="
-find output/per-package -type f \( -name 'aic8800.ko' -o -name 'aic_load_fw.ko' \) -print 2>/dev/null || true
+find "$(dirname "$TARGET_DIR")/per-package" -type f \( -name 'aic8800.ko' -o -name 'aic_load_fw.ko' \) -print 2>/dev/null || true
 
 echo "===== AIC8800 final target ====="
-find output/target -type f \( -name 'aic8800.ko' -o -name 'aic_load_fw.ko' \) -print 2>/dev/null || true
+find "$TARGET_DIR" -type f \( -name 'aic8800.ko' -o -name 'aic_load_fw.ko' \) -print 2>/dev/null || true
 
 check_module BR2_PACKAGE_AIC8800_OPENIPC extra/aic8800_fdrv/aic8800.ko
 check_module BR2_PACKAGE_AIC8800_OPENIPC extra/aic_load_fw/aic_load_fw.ko
