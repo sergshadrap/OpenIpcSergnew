@@ -1,14 +1,12 @@
 --- a/arch/arm/boot/dts/hi3516cv610-demb.dts
 +++ b/arch/arm/boot/dts/hi3516cv610-demb.dts
-@@ -146,10 +146,10 @@
- };
-
+@@ -148,11 +148,11 @@
  &mmc0 {
--    status = "okay";
-+    status = "disabled";
+-        status = "okay";
++        status = "disabled";
  };
 
  &sdio0 {
--    status = "disabled";
-+    status = "okay";
+-        status = "disabled";
++        status = "okay";
  };
