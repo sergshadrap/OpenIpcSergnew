@@ -1125,6 +1125,46 @@ else
 fi
 rm -f "$SB/bin/df"
 
+# Fitting the images alone is not room. The run writes to /tmp alongside tar
+# (its unpack list, its log, the services restarted around it), so an unpack
+# that fits by less than the reserve is short too: on an XM510 at mem=20M the
+# images measured 4410 KB against 4420 KB free, passed, and tar then ran out of
+# room mid-member. With the reserve counted, that cap is raised instead.
+reset_env
+make_archive "$K" "$R"
+tgz_kb=$(( $(od -An -tu4 -j $(( $(stat -c %s "$SB/tmp/fw.tgz") - 4 )) -N4 "$SB/tmp/fw.tgz") / 1024 ))
+stub df "echo 'Filesystem 1K-blocks Used Available Use% Mounted on'; echo 'tmpfs 13564 100 $((tgz_kb + 10)) 1% /tmp'"
+run -z --archive="$SB/tmp/fw.tgz"
+if [ "$RC" -eq 0 ] && flashed /dev/mtd3 &&
+    printf '%s' "$OUT" | grep -q "Raised the .*/tmp cap from 13564 KB"; then
+    ok "an unpack that fits /tmp by less than the reserve raises the cap"
+else
+    bad "images + 10 KB free -> expected the cap raised, rc=$RC out='$OUT' log='$(cat "$SB/tmp/flash.log")'"
+fi
+reset_env
+make_archive "$K" "$R"
+stub df "echo 'Filesystem 1K-blocks Used Available Use% Mounted on'; echo 'tmpfs 13564 100 $((tgz_kb + 512)) 1% /tmp'"
+run -z --archive="$SB/tmp/fw.tgz"
+if [ "$RC" -eq 0 ] && flashed /dev/mtd3 && ! grep -q "remount.*size=" "$SB/tmp/flash.log"; then
+    ok "...and one that fits with exactly the reserve to spare leaves the cap alone"
+else
+    bad "images + 512 KB free -> expected no remount, rc=$RC out='$OUT' log='$(cat "$SB/tmp/flash.log")'"
+fi
+# Short only of the reserve, and no RAM reading to raise the cap on: the
+# images fit, so it installs as it did before the reserve was counted.
+reset_env
+make_archive "$K" "$R"
+stub df "echo 'Filesystem 1K-blocks Used Available Use% Mounted on'; echo 'tmpfs 13564 100 $((tgz_kb + 10)) 1% /tmp'"
+: > "$SB/proc/meminfo"
+run -z --archive="$SB/tmp/fw.tgz"
+if [ "$RC" -eq 0 ] && flashed /dev/mtd3 && ! grep -q "remount.*size=" "$SB/tmp/flash.log"; then
+    ok "...and one short only of the reserve, with no RAM reading, still installs"
+else
+    bad "images + 10 KB free, no meminfo -> expected a flash without remount, rc=$RC out='$OUT' log='$(cat "$SB/tmp/flash.log")'"
+fi
+set_meminfo
+rm -f "$SB/bin/df"
+
 # An archive in /tmp that cannot be unpacked beside majestic gets majestic
 # stopped by check_unpack_ram anyway; asking it into upgrade mode first is
 # what an XM510 at mem=18M could not afford -- majestic, a minute old, was
@@ -6360,6 +6400,10 @@ cp "$HDAL_DIR/stopped" "$HDAL_DIR/dual_ddr"
 cp "$HDAL_DIR/stopped" "$HDAL_DIR/malformed"
 printf '   Pool-05: Phy[?~?], Vir[0x87000000~0x87100000] Size=0x00100000, vdoenc.o[0].max\n' >> "$HDAL_DIR/malformed"
 printf '   Pool-05: Phy[0x10000000~0x12000000], Vir[0x90000000~0x92000000] Size=0x02000000, ddr2 pool\n' >> "$HDAL_DIR/dual_ddr"
+cat > "$HDAL_DIR/all_free" <<'HDAL_EOF'
+DDR1: Phy[0x03000000~0x08000000], Vir[0x84000000~0x89000000] Size=0x05000000
+   Pool-00: Phy[0x03001800~0x07FFF800], Vir[0x84001800~0x88FFF800] Size=0x04FFE000, [free]
+HDAL_EOF
 
 mmz_fn=$(sed -n '/^mmz_free_region()/,/^}/p' "$SRC")
 hdal_out=$(HISI_MMZ_ALLOC=/nonexistent HDAL_COMM_INFO="$HDAL_DIR/stopped" dash -c "$mmz_fn; mmz_free_region" 3>/dev/null)
@@ -6382,6 +6426,10 @@ if HISI_MMZ_ALLOC=/nonexistent HDAL_COMM_INFO="$HDAL_DIR/malformed" dash -c "$mm
 else
     ok "mmz_free_region refuses a Novatek map with a pool row it cannot parse"
 fi
+hdal_all_free=$(HISI_MMZ_ALLOC=/nonexistent HDAL_COMM_INFO="$HDAL_DIR/all_free" dash -c "$mmz_fn; mmz_free_region" 3>/dev/null)
+[ "$hdal_all_free" = "50339840 83873792" ] \
+    && ok "mmz_free_region accepts a Novatek map where every pool is freed (only [free] row)" \
+    || bad "mmz_free_region failed on all-free Novatek map: [$hdal_all_free]"
 rm -rf "$HDAL_DIR"
 
 msp=$(awk '/^mmz_stage_possible\(\)/,/^}/' "$SRC")
@@ -6392,6 +6440,41 @@ if [ -n "$msp_v" ] && [ -n "$msp_f" ] && [ "$msp_v" -lt "$msp_f" ]; then
 else
     bad "mmz_stage_possible must check vendor zone before find (vendor=$msp_v find=$msp_f)"
 fi
+
+# --list-builds=N limit and whitespace-agnostic grep -F pre-filtering (tabs & spaces).
+reset_env; manifest_reset
+set_platform gk7205v200_lite
+printf '@alias\txm550\txm530\n@channel\tnightly\tnightly-20260712-ccccccc\nnightly-20260712-ccccccc\tgk7205v200_lite\tnor\t1\thttp://x/c.tgz\nnightly-20260711-bbbbbbb gk7205v200_lite nor 1 http://x/b.tgz\nnightly-20260601-aaaaaaa gk7205v200_lite nor 1 http://x/a.tgz\n' > "$SB/manifest.flat"
+RUN_ENV="STUB_MANIFEST=$SB/manifest.flat"
+run -z --list-builds=1
+if [ "$RC" -eq 0 ] && printf '%s' "$OUT" | grep -qF "nightly-20260712-ccccccc" &&
+    ! printf '%s' "$OUT" | grep -qF "nightly-20260711-bbbbbbb"; then
+    ok "--list-builds=1 stops at 1 match and handles tab-delimited manifest rows"
+else
+    bad "--list-builds=1 failed: rc=$RC out='$OUT'"
+fi
+run -z --list-builds=2
+if [ "$RC" -eq 0 ] && printf '%s' "$OUT" | grep -qF "nightly-20260712-ccccccc" &&
+    printf '%s' "$OUT" | grep -qF "nightly-20260711-bbbbbbb" &&
+    ! printf '%s' "$OUT" | grep -qF "nightly-20260601-aaaaaaa"; then
+    ok "--list-builds=2 stops at 2 matches"
+else
+    bad "--list-builds=2 failed: rc=$RC out='$OUT'"
+fi
+run -z --list-builds=0
+if [ "$RC" -eq 0 ] && ! printf '%s' "$OUT" | grep -qF "nightly-20260712-ccccccc"; then
+    ok "--list-builds=0 returns no builds"
+else
+    bad "--list-builds=0 failed: rc=$RC out='$OUT'"
+fi
+run -z --list-builds=ten
+if [ "$RC" -ne 0 ] && printf '%s' "$OUT" | grep -qF "Invalid --list-builds limit"; then
+    ok "--list-builds=ten rejected with a clear error"
+else
+    bad "--list-builds=ten should fail: rc=$RC out='$OUT'"
+fi
+rm -f "$SB/manifest.flat"
+manifest_reset
 
 echo
 if [ "$fail" -eq 0 ]; then

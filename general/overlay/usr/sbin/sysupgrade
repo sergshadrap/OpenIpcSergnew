@@ -1,6 +1,6 @@
 #!/bin/sh
 # OpenIPC.org | 2025
-scr_version=1.0.100
+scr_version=1.0.102
 
 args="$@"
 # The arguments again, each quoted for eval: self_update runs the fetched copy
@@ -2034,7 +2034,8 @@ fetch_manifest() {
 
 # resolve_channel <nightly|latest>  -> echoes a build_id
 resolve_channel() {
-	awk -v c="$1" '$1=="@channel" && $2==c { print $3; exit }' "$MANIFEST_CACHE"
+	grep -F '@channel' "$MANIFEST_CACHE" 2>/dev/null |
+		awk -v c="$1" '$1=="@channel" && $2==c { print $3; exit }'
 }
 
 # resolve_url <build_id> <platform> <flash>  -> echoes a URL
@@ -2042,8 +2043,10 @@ resolve_channel() {
 # split NOR package (hi3516cv6xx, hi3519dv500) is found under nor_split.
 resolve_url() {
 	awk -v b="$1" -v p="$2" -v f="$3" '
-		$1==b && $2==p && $3==f { print $NF; found = 1; exit }
-		$1==b && $2==p && f=="nor" && $3=="nor_split" && split_url=="" { split_url = $NF }
+		index($0, p) && $1==b && $2==p {
+			if ($3==f) { print $NF; found = 1; exit }
+			if (f=="nor" && $3=="nor_split" && split_url=="") split_url = $NF
+		}
 		END { if (!found && split_url != "") print split_url }' "$MANIFEST_CACHE"
 }
 
@@ -2057,8 +2060,8 @@ resolve_url() {
 # network at all. Idempotent and a no-op for canonical models.
 resolve_model_alias() {
 	local m=""
-	[ -s "$MANIFEST_CACHE" ] && m=$(awk -v c="$model" \
-		'$1=="@alias" && $2==c { print $3; exit }' "$MANIFEST_CACHE")
+	[ -s "$MANIFEST_CACHE" ] && m=$(grep -F '@alias' "$MANIFEST_CACHE" 2>/dev/null |
+		awk -v c="$model" '$1=="@alias" && $2==c { print $3; exit }')
 	[ -z "$m" ] && case "$model" in
 		xm550)      m=xm530 ;;
 		gk7205v210) m=gk7205v200 ;;
@@ -2187,9 +2190,18 @@ check_unpack_room() {
 	# name that wraps the row does not shift the answer.
 	free=$(df -k /tmp 2>&3 | awk 'END { print $(NF - 2) }')
 	[ -n "$free" ] && [ "$free" -gt 0 ] 2>&3 || return 0
-	[ "$((need / 1024))" -lt "$free" ] && return 0
+	# The images are not all the run writes to /tmp while tar runs: the unpack
+	# list, the log and the services restarted around it share the tmpfs. So
+	# the room asked for is the reserve grow_tmp raises the cap by, and not the
+	# images alone. Without it an XM510 at mem=20M measured 4410 KB of images
+	# against 4420 KB free, passed by 10 KB, and tar ran out of room mid-member.
+	[ "$((need / 1024 + UNPACK_RESERVE_KB))" -le "$free" ] && return 0
 	grow_tmp "$((need / 1024))" "$free" && return 0
-	die "No room to unpack $a in /tmp: needs $((need / 1024)) KB, $free KB free.
+	# Short only of the reserve, with a cap that could not be raised (no RAM
+	# reading, a remount refused): the images themselves fit, which is all
+	# 1.0.101 asked, so go on rather than refuse what used to install.
+	[ "$((need / 1024))" -lt "$free" ] && return 0
+	die "No room to unpack $a in /tmp: needs $((need / 1024)) KB and $UNPACK_RESERVE_KB KB to spare, $free KB free.
 Use 'sysupgrade --channel nightly' instead -- it streams and stages no second copy."
 }
 
@@ -2451,12 +2463,19 @@ mmz_free_region() {
 		# row whose range will not parse is a pool of unknown extent: refused.
 		bad=0
 		while read -r p; do
+			case "$p" in
+				*'Pool-'[0-9]*) ;;
+				*) continue ;;
+			esac
+			case "$p" in
+				*'[free]'*) continue ;;
+			esac
 			plo=$(echo "$p" | sed -n 's/.*Phy\[0x\([0-9A-Fa-f]*\)~0x\([0-9A-Fa-f]*\).*/\1/p')
 			phi=$(echo "$p" | sed -n 's/.*Phy\[0x\([0-9A-Fa-f]*\)~0x\([0-9A-Fa-f]*\).*/\2/p')
 			[ -n "$plo" ] && [ -n "$phi" ] || { bad=1; break; }
 			[ "$((0x$plo))" -lt "$end" ] && [ "$((0x$phi))" -gt "$start" ] && bad=1
 		done <<EOF
-$(printf '%s\n' "$info" | grep 'Pool-[0-9]' | grep -v '\[free\]')
+$info
 EOF
 		[ "$bad" = 1 ] && return 1
 		echo "$start $((end - start))"
@@ -2737,25 +2756,21 @@ tar_excludes() {
 	return 0
 }
 
-# Of an unpack measured as $1 KB, the part tar_excludes leaves -- $2 says what
-# was measured: "unpacked" (the gzip trailer) or "packed" (Content-Length).
+# Of an unpack measured as $1 KB, what lands in /tmp -- $2 says what was
+# measured: "unpacked" (the gzip trailer) or "packed" (Content-Length).
 #
-# A UBIFS NAND package holds each volume image twice -- alone, and again inside
-# rootfs.ubi -- so the two this run keeps are about half of the unpacked total
-# (48% on the gk7205v500 image). Against the PACKED size they are more: a UBIFS
-# image pads every LEB with 0xFF, which gzip takes almost nothing to store, so
-# Content-Length understates what lands in /tmp (65% measured, 22035917 bytes
-# packed against 14640708 kept). Both rounded up, so the guess errs towards
-# asking for more. Every other package unpacks whole, and its Content-Length
-# already stands for the unpacked size (see unpack_size_kb).
+# A UBIFS NAND package unpacks whole, like any other, but its Content-Length
+# understates that: a UBIFS image pads every LEB with 0xFF, which gzip takes
+# almost nothing to store (119-127% of the packed size on the gk7205v500,
+# hi3516ev300, nt98566, rv1106 and rv1126 packages), so it is taken at 130%.
+# Every other package's Content-Length stands for its unpacked size (see
+# unpack_size_kb).
 unpacked_part_kb() {
 	[ -n "$1" ] || return 0
-	if [ "$ubi_layout" != "ubifs" ]; then
-		echo "$1"
-	elif [ "$2" = "packed" ]; then
-		echo $(($1 * 75 / 100))
+	if [ "$ubi_layout" = "ubifs" ] && [ "$2" = "packed" ]; then
+		echo $(($1 * 130 / 100))
 	else
-		echo $(($1 * 55 / 100))
+		echo "$1"
 	fi
 }
 
@@ -2920,9 +2935,9 @@ download_firmware() {
 			if [ -z "$url" ] && [ -n "$channel" ]; then
 				local newest
 				if [ -n "$retired" ]; then
-					newest=$(manifest_builds "$platform" "" | head -1)
+					newest=$(manifest_builds "$platform" "" 1)
 				else
-					newest=$(manifest_builds | head -1)
+					newest=$(manifest_builds "" "$(get_system_platform)" 1)
 				fi
 				if [ -n "$newest" ]; then
 					echo "$build_id has no $platform image; its newest is $newest"
@@ -4972,8 +4987,8 @@ manifest_platform() {
 	[ -n "$p" ] || { echo "${model}_$(get_system_build)"; return 0; }
 	k="${model}_${p#*_}"
 	if [ "$k" != "$p" ] && [ -s "$MANIFEST_CACHE" ] &&
-		! awk -v k="$k" '$2==k { f = 1; exit } END { exit !f }' "$MANIFEST_CACHE" &&
-		awk -v k="$p" '$2==k { f = 1; exit } END { exit !f }' "$MANIFEST_CACHE"; then
+		! awk -v k="$k" 'index($0, k) && $2==k { f = 1; exit } END { exit !f }' "$MANIFEST_CACHE" &&
+		awk -v k="$p" 'index($0, k) && $2==k { f = 1; exit } END { exit !f }' "$MANIFEST_CACHE"; then
 		k=$p
 	fi
 	echo "$k"
@@ -5017,10 +5032,26 @@ manifest_lists_build() {
 }
 
 # Every build the fetched manifest lists for this camera, newest first.
-# [platform [installed platform]]: the camera's own by default.
+# [platform [installed platform [limit]]]: the camera's own by default.
 manifest_builds() {
-	awk -v p="${1:-$(manifest_platform)}" -v q="${2-$(get_system_platform)}" -v f="$(pkg_flash)" \
-		'($2==p || ($2==q && q!="")) && ($3==f || (f=="nor" && $3=="nor_split")) && !seen[$1]++ { print $1 }' "$MANIFEST_CACHE"
+	local p="${1:-$(manifest_platform)}" q="${2-$(get_system_platform)}" lim="${3-}"
+	case "$lim" in
+		"") ;;
+		*[!0-9]*) return 1 ;;
+		*) [ "$lim" -eq 0 ] && return 0 ;;
+	esac
+	# Pre-filter with grep -F so BusyBox awk does not split all 11k+ manifest lines on slow CPUs.
+	{
+		if [ -n "$q" ] && [ "$q" != "$p" ]; then
+			grep -F -e "$p" -e "$q" "$MANIFEST_CACHE" 2>/dev/null
+		else
+			grep -F "$p" "$MANIFEST_CACHE" 2>/dev/null
+		fi
+	} | awk -v p="$p" -v q="$q" -v f="$(pkg_flash)" -v lim="$lim" '
+		($2==p || ($2==q && q!="")) && ($3==f || (f=="nor" && $3=="nor_split")) && !seen[$1]++ {
+			print $1
+			if (lim != "" && lim + 0 > 0 && ++n >= lim + 0) exit
+		}'
 }
 
 # One field of the os-release under root $1, quotes dropped.
@@ -5508,9 +5539,18 @@ for i in "$@"; do
 			shift
 			;;
 
-		--list-builds*)
-			list_n="${i#--list-builds=}"
-			[ "$list_n" = "--list-builds" ] && list_n=20
+		--list-builds | --list-builds=*)
+			if [ "$i" = "--list-builds" ]; then
+				list_n=20
+			else
+				list_n="${i#--list-builds=}"
+				case "$list_n" in
+					"" | *[!0-9]*)
+						echo_c 31 "Invalid --list-builds limit: $list_n"
+						exit 1
+						;;
+				esac
+			fi
 			list_only=1
 			shift
 			;;
@@ -5672,7 +5712,7 @@ if [ "1" = "$list_only" ]; then
 	resolve_model_alias
 	platform=$(manifest_platform)
 	here=$(get_build_id)
-	builds=$(manifest_builds | head -n "${list_n:-20}")
+	builds=$(manifest_builds "$platform" "$(get_system_platform)" "${list_n:-20}")
 	if [ -z "$builds" ]; then
 		echo_c 33 "\nNo builds available for $platform yet."
 		echo "Manifest: $MANIFEST_URL"

@@ -24,7 +24,7 @@ date +TIME_STAMP=%s >> ${FILE}
 # whose recipe changed, so it is removed here on every build.
 rm -f ${TARGET_DIR}/etc/majestic.yaml
 
-CONF="OSDRV_T30=y|OSDRV_V85X=y|LIBV4L=y|MAVLINK_ROUTER=y|RUBYFPV=y|ONYXFPV=y|WIFIBROADCAST=y|WIFIBROADCAST_NG=y|AUDIO_PROCESSING_OPENIPC=y"
+CONF="AXERA_OSDRV_AX620E=y|OSDRV_T30=y|OSDRV_V85X=y|LIBV4L=y|MAVLINK_ROUTER=y|RUBYFPV=y|ONYXFPV=y|WIFIBROADCAST=y|WIFIBROADCAST_NG=y|AUDIO_PROCESSING_OPENIPC=y"
 if ! grep -qP ${CONF} ${BR2_CONFIG}; then
 	if grep -q "USES_GLIBC=y" "${BR2_CONFIG}"; then
 		# A glibc board used to keep libstdc++ unconditionally, because its
@@ -67,6 +67,19 @@ if grep -q "USES_MUSL=y" ${BR2_CONFIG}; then
 	# anywhere in the target, which covers a NEEDED entry and a dlopen() by
 	# literal name alike, and keeps them for any board that ships C++.
 	for lib in libgcc_s libatomic; do
+		if ! grep -rqaF -D skip --exclude="${lib}.so*" "${lib}.so" ${TARGET_DIR}; then
+			rm -f ${TARGET_DIR}/lib/${lib}.so* ${TARGET_DIR}/usr/lib/${lib}.so*
+		fi
+	done
+fi
+
+# The same on glibc, for the libraries glibc itself never loads: the external
+# toolchain copies libatomic, libnsl and libanl in unasked, and on
+# ssc338q_ultimate nothing names any of them: 28KB of squashfs, on a board
+# whose overlay was a block short of mounting (#3286). libgcc_s stays: glibc dlopen()s it for
+# pthread_cancel. The NSS modules stay too, loaded by a name glibc builds.
+if grep -q "USES_GLIBC=y" ${BR2_CONFIG}; then
+	for lib in libatomic libnsl libanl; do
 		if ! grep -rqaF -D skip --exclude="${lib}.so*" "${lib}.so" ${TARGET_DIR}; then
 			rm -f ${TARGET_DIR}/lib/${lib}.so* ${TARGET_DIR}/usr/lib/${lib}.so*
 		fi
