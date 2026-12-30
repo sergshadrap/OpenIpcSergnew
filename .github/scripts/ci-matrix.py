@@ -6,11 +6,17 @@ list of 96 boards, so a one-line fix to a load_hisilicon script that reaches
 three cameras also rebuilt SigmaStar, Ingenic, Rockchip and Xiongmai. That is
 ~2000 runner-minutes to re-prove what the last nightly already proved.
 
-The rule is deliberately one-directional: a path has to be *recognised* as
-belonging to one SoC before it can narrow anything. Shared code, the overlay,
-the build system and anything this script has never heard of all widen back out
-to the full matrix. Getting the classification wrong therefore costs runner
-time, never coverage.
+A PULL REQUEST NEVER BUILDS EVERY BOARD. It builds:
+
+- The affected boards, all of them up to MAX_AFFECTED. Above that, as for a
+  package most boards enable, a sample of the boards that build it: one per SoC
+  family if that fits, else one per way the build can differ.
+- SMOKE_BOARDS as well, one board per way the build can differ, for shared code,
+  the overlay, the build system and anything this script has never heard of.
+
+What a pull request leaves out, the nightly builds. A maintainer who wants
+everything built sets the ci:full label. This used to widen to the full matrix,
+which built 100 boards for a motors option no board had switched on (#3342).
 
 The path -> board mapping is derived from the tree rather than written down,
 because Buildroot already encodes it: a defconfig lists the BR2_PACKAGE_*
@@ -62,6 +68,12 @@ ALL_BOARDS = [
     # Sigmastar [I6C]
     "ssc377_lite", "ssc377d_lite", "ssc377de_lite", "ssc377qe_lite",
     "ssc378de_lite", "ssc378qe_lite",
+    # Sigmastar [M6]
+    "ssc359g_lite",
+    # Sigmastar [Ifado]
+    "ssc373_lite", "ssc375_lite",
+    # Sigmastar [Ifliegen]
+    "ssc385_lite", "ssc385d_lite", "ssc387_lite",
     # Sigmastar [I6E]: ultimate only, below
     # Ingenic
     "t10_lite", "t20_lite", "t21_lite", "t30_lite", "t23_lite", "t31_lite", "t40_lite",
@@ -134,6 +146,7 @@ ALL_BOARDS = [
     "fh8858v200_lite", "fh8858v210_lite",
     # FH865x share the fullhan-fh8852v200 kernel and toolchain
     "fh8626v100_lite", "fh8652_lite", "fh8656_lite", "fh8658_lite",
+    "fh8852v201_lite",
     # Grainmedia
     "gm8135_lite", "gm8136_lite",
     # gm8126_lite (the GM8126 on a mainline kernel) is in WEEKLY_BOARDS
@@ -151,14 +164,14 @@ ALL_BOARDS = [
     # The V200 series: the xm530 family's kernel, built per chip.
     "xm530v200_lite", "xm533_lite", "xm535d1_lite", "xm535d2_lite", "xm535w1_lite",
     "xm232_lite",
-    # xm8520d_lite, xm8521dv200_lite, xm8536d_lite and xm8536e_lite (the
-    # XM8520D and XM8521DV200 DVRs, the XM8536D and XM8536E NVRs) are in
-    # WEEKLY_BOARDS
+    # DVRs: XM8520D, XM8521DV200. NVRs: XM8536D, XM8536E.
+    "xm8520d_lite", "xm8521dv200_lite", "xm8536d_lite", "xm8536e_lite",
     # Ultimate
     "ssc333_ultimate", "ssc335_ultimate", "ssc335de_ultimate", "ssc337_ultimate",
     "ssc337de_ultimate", "ssr621q_ultimate", "ssc30kd_ultimate", "ssc30kq_ultimate", "ssc338q_ultimate", "ssc377d_ultimate",
-    "ssc378de_ultimate",
+    "ssc378de_ultimate", "ssc373_ultimate", "ssc375_ultimate",
     "t20_ultimate", "t21_ultimate", "t31_ultimate", "t40_ultimate", "t41_ultimate",
+    "a1_ultimate",
     "hi3516av100_ultimate", "hi3516dv100_ultimate", "hi3518ev200_ultimate",
     "hi3516cv300_ultimate", "hi3516ev200_ultimate", "hi3516ev300_ultimate",
     "nt98566_ultimate",
@@ -186,6 +199,7 @@ UNBUILT_BOARDS = {
     # explained in prose beside ALL_BOARDS; now they are checked.
     "gk7205v210_lite": "alias of gk7205v200_lite",
     "xm550_lite": "alias of xm530_lite",
+    "gm8138_lite": "GM8138S: majestic has no build for the GM8139 gmlib (API 0x34) yet",
 
     # Variants outside the lite/ultimate/neo set the matrix is built around.
     # Per the firmware-vs-builder split, the extra variants are OpenIPC/builder's
@@ -215,7 +229,7 @@ UNBUILT_BOARDS = {
 
 # Workflows that cannot change what a firmware image contains. Matched on the
 # whole filename, never as a prefix: a workflow this list has never heard of is
-# unknown, and unknown widens. Skipping the matrix for something that does feed
+# unknown, and unknown gets SMOKE_BOARDS. Skipping the matrix for something that does feed
 # the build is the one direction this must never fail in.
 NO_BUILD_WORKFLOWS = {
     "build-one.yml", "cleanup.yml", "gcc-compat.yml", "image.yml",
@@ -227,17 +241,17 @@ NO_BUILD_WORKFLOWS = {
 # Same for .github/scripts/.
 #
 # Every file in .github/scripts/ and .github/workflows/ has to be named in one
-# of these lists or in WIDEN_ON_PURPOSE; --self-test enforces it. Before that,
-# a new off-device test was "unknown" and widened: test_check_mac.sh,
-# test_strip_shell_comments.sh, test_automount.sh, test_excludes_report.sh,
-# toolchain-asan.yml and vendor-abi.yml cost ~6000 runner-minutes of full
-# matrices between them in six weeks, proving nothing about an image.
+# of these lists; --self-test enforces it. An unlisted one is "unknown" and
+# builds SMOKE_BOARDS on every push, which for an off-device test proves nothing
+# about an image.
+SELECTOR = "ci-matrix.py"
 NO_BUILD_SCRIPTS = {
+    SELECTOR,   # picks boards, builds none; see classify() for one it adds
     "build-summary.py", "enrich_manifest.py", "lint-issue-forms.py",
     "test_ca_bundle_lite.sh", "test_network_failover.sh",
     "lint-workflow-shell.py", "push_build.py", "soc_aliases.py",
     "test_automount.sh", "test_automount_card_check.sh", "test_check_mac.sh", "test_excludes_report.sh",
-    "test_load_hisilicon.sh", "test_load_goke.sh", "test_load_goke_gk710x.sh", "test_load_novatek.sh", "test_load_opennovatek.sh", "test_load_fullhan.sh", "test_load_fullhan_v100.sh", "test_load_fullhan_fh865x.sh", "test_load_hisilicon_layout.sh", "test_push_build.py", "test_shell_parse.sh",
+    "test_load_hisilicon.sh", "test_load_goke.sh", "test_load_goke_gk710x.sh", "test_load_novatek.sh", "test_load_opennovatek.sh", "test_load_fullhan.sh", "test_load_fullhan_v100.sh", "test_load_fullhan_fh865x.sh", "test_load_fullhan_fy01.sh", "test_load_hisilicon_layout.sh", "test_imx335_profile_name.sh", "test_push_build.py", "test_shell_parse.sh",
     "test_strip_shell_comments.sh", "test_sysupgrade.sh", "test_crashlog.sh", "test_failsafe_log.sh", "test_majestic_supervise.sh",
     "test_bootcount_clear.sh",
     "test_vigil_supervise.sh",
@@ -249,21 +263,20 @@ NO_BUILD_SCRIPTS = {
 }
 
 # CI plumbing: it decides how the build runs but cannot change a byte of what
-# ends up on a camera, so what needs proving is that the steps still work, not
-# that every image still comes out the same. These get SMOKE_BOARDS.
-#
-# ci-matrix.py is deliberately NOT here: a smoke set alone would never build a
-# board the edit adds to ALL_BOARDS. classify() gives it the smoke set plus
-# every board the base revision did not build, and the full matrix when the
-# base cannot be read. It edited 26 runs into full matrices in six weeks,
-# ~12000 runner-minutes, most of them for comment or list changes.
+# ends up on a camera, so what needs proving is that the steps still work. These
+# get SMOKE_BOARDS.
 SMOKE_WORKFLOWS = {"build.yml"}
-SMOKE_SCRIPTS = {"check_target_modules.sh"}
-SELECTOR = "ci-matrix.py"
+SMOKE_SCRIPTS = {"check_target_modules.sh", "check-dtoverlay.py"}
 
-# Files under .github/ that widen to the full matrix by design. Only the
-# selector itself, which classify() narrows further when it can read the base.
-WIDEN_ON_PURPOSE = {SELECTOR}
+# Scripts that only some boards run: a change to one builds those.
+SCRIPT_BOARDS = {
+    "check_clock_gates.py": re.compile(r"hi35\w+_neo"),
+    "clock_gates_reviewed.txt": re.compile(r"hi35\w+_neo"),
+}
+
+# The most affected boards a pull request builds; SMOKE_BOARDS come on top. Not
+# below the largest SoC family, so a change to one family is built in full.
+MAX_AFFECTED = 24
 
 # One board per way the build can differ: every architecture, every toolchain
 # tuple, every rootfs shape, every variant and every vendor directory appears at
@@ -271,15 +284,16 @@ WIDEN_ON_PURPOSE = {SELECTOR}
 # freely as long as the cover still holds -- which is the property that matters,
 # not the particular boards.
 #
-# This is the one place coverage is deliberately traded for runner time: a
-# build.yml edit that breaks only a board outside this set reaches master, and
-# the nightly finds it within a day rather than the PR finding it in half an
-# hour. Everything that can change image content still builds in full.
+# Coverage is deliberately traded for runner time here: a shared change that
+# breaks only a board outside this set reaches master, and the nightly finds it
+# within a day.
 SMOKE_BOARDS = [
     "hi3516ev200_lite",       # HiSilicon V4, the most-built family here
     "hi3516ev300_ultimate",   # ultimate, and squashfs beside UBI
     "hi3516av300_neo",        # the neo variant, and the gnueabi toolchain
     "hi3519dv500_ultimate",   # the only aarch64 board
+    "hi3516cv6xx_ultimate",   # the fullest flash: 64 KB free on 2026-12-22 (#3332), so
+                              # a change that grows every image overflows here first
     "gk7205v200_lite",        # Goke
     "ssc338q_ultimate",       # SigmaStar, and the SigmaStar NOR+NAND image
     "t31_lite",               # Ingenic, the only mips
@@ -302,14 +316,13 @@ SMOKE_BOARDS = [
 # The Axera boards are new and not yet run on a camera, so a weekly image is
 # enough until they are (#2670); ax630c_lite (Sipeed MaixCAM2, an SD card
 # image) has been booted only in QEMU. rk3588_lite and rk3568_lite (SD-card and
-# eMMC images, about half an hour each) have run on no board yet. The XM8520D
-# and XM8521DV200 DVRs (the same kernel, SATA and the split NOR layout,
-# openxiongmai's open media modules) are built weekly as well.
+# eMMC images, about half an hour each) have run on no board yet. fy01_ultimate
+# (Molchip's MC6630 and MC6830 recorders) has been booted only in qemu-bench.
 #
 # A pull request builds them only for a change nothing else covers: their own
 # defconfigs, their board directory, or a package no nightly board builds. A
-# change that widens to the full matrix, or reaches them through a package the
-# nightly boards share, leaves them to the next weekly run. A hand dispatch and
+# shared change, or one that reaches them through a package the nightly boards
+# share, leaves them to the next weekly run. A hand dispatch and
 # the ci:full label build them as well.
 #
 # The nightly uploads with --clobber into the rolling releases, so on the other
@@ -318,8 +331,7 @@ SMOKE_BOARDS = [
 # next WEEKLY_DAY with a new commit.
 WEEKLY_BOARDS = ["v83x_lite", "v83x_ultimate", "ax620e_lite", "ax620u_lite",
                  "ax630c_lite", "rk3588_lite", "rk3568_lite",
-                 "xm8520d_lite", "xm8521dv200_lite", "xm8536d_lite",
-                 "xm8536e_lite", "gm8126_lite"]
+                 "gm8126_lite", "fy01_ultimate"]
 WEEKLY_DAY = 6  # datetime.weekday(): Sunday, UTC
 
 # Board directories with no board in ALL_BOARDS. Their defconfigs exist but are
@@ -334,7 +346,7 @@ UNBUILT_FAMILIES = {
 # matrix leaves out, or by the variants that live in OpenIPC/builder. Frozen so
 # that a package dropping off the matrix is a --self-test failure rather than a
 # silent narrowing. This list is only ever read by --self-test: changes to these
-# packages widen like any other path that reaches no board of its own, because
+# packages get SMOKE_BOARDS like any path that reaches no board of its own, because
 # their .mk and Config.in are included in every build regardless.
 #
 # jsonfilter is the odd one: it was on all 120 defconfigs until majestic-webui
@@ -389,9 +401,12 @@ UNBUILT_FAMILIES = {
 # in OpenIPC/builder explicitly opts into it.
 NOT_BUILT = {
     "adaptive-link", "aic8800-openipc",
+    # The 3A daemon and ARC firmware of FH8626V100's 4.19 kernel; its 7.3
+    # image has majestic and openfullhan's libraries instead.
+    "arc-binutils", "fh8626-3ad", "fh8626-arc-firmware",
     "aura-httpd", "baresip-openipc", "comgt", "exfat-nofuse-openipc", "f2fs-tools-openipc", "faceter-agent",
     "faceter-detector", "fdk-aac-openipc", "ffmpeg-openipc", "gdbserver-lite",
-    "go2rtc", "herald", "hisi-gpio", "i2c-telemetry",
+    "go2rtc", "grainmedia-osdrv-gm8138", "herald", "hisi-gpio", "i2c-telemetry",
     "jsonfilter", "libhv-openipc", "libre-openipc", "libsrt-openipc",
     "matter",
     "mavfwd", "mdnsd-openipc", "mini", "mqtt-bot", "msposd", "n3n-openipc", "nabto",
@@ -415,13 +430,12 @@ NOT_BUILT = {
 # SoC-specific patch dropped in there once broke the whole matrix at once),
 # busybox holds the busybox.config every defconfig points at, gcc is copied into
 # Buildroot by `make toolchain`, and legacy nests another package tree. None has
-# a Config.in, so the "no symbols -> widen" rule already covers them;
+# a Config.in, so they are shared code like any path no board owns;
 # --self-test pins that so a Config.in appearing in one is noticed.
 # all-patches-nokernel is all-patches without linux/, as symlinks, for boards
-# whose kernel is not an OpenIPC/linux tree (rk35xx: Rockchip's 6.1, where
-# linux/0010's scripts/mkcompile_h hunk does not apply), and its own linux/
-# with that kernel tarball's hash; --self-test keeps it in step with
-# all-patches.
+# whose kernel is too new for those patches (rk35xx: Rockchip's 6.1, where
+# linux/0010's scripts/mkcompile_h hunk does not apply); --self-test keeps it
+# in step with all-patches.
 PACKAGE_NON_PACKAGES = {"all-patches", "all-patches-neo", "all-patches-nokernel",
                         "busybox", "gcc", "legacy"}
 
@@ -451,19 +465,20 @@ BOARD_DIR = re.compile(r"^(br-ext-chip-[^/]+)/board/([^/]+)/")
 # include like the first, and a matrix board can enable one of its packages
 # (ssc337de_ultimate sets BR2_PACKAGE_SIGMASTAR_MOTORS), so a path there is
 # that nested package, not "legacy". A file directly in legacy/ still matches
-# as "legacy" and widens.
+# as "legacy", which is no package, and builds SMOKE_BOARDS.
 PACKAGE_DIR = re.compile(r"^general/package/(?:legacy/)?([^/]+)/")
 # The package index: general/package/Config.in, which sources every package's
 # Config.in. Adding or removing a package touches it, and nothing else in it
 # changes what a board builds, so a diff that only adds or drops source lines
-# narrows to the boards enabling those packages (see package_index_change).
+# also builds the boards enabling those packages (see package_index_change).
 PACKAGE_INDEX = "general/package/Config.in"
 INDEX_SOURCE = re.compile(
     r'^source "\$BR2_EXTERNAL_GENERAL_PATH/package/(?:legacy/)?([^/"]+)/Config\.in"$')
 PACKAGE_GLOBS = ("general/package/*/", "general/package/legacy/*/")
 
-# Label that forces the full matrix on a PR, for when you do not trust the
-# narrowing --- an opensdk bump behaving oddly, say.
+# Label that forces the full matrix on a PR, the only way a PR gets it: for when
+# the sample is not enough --- a toolchain bump, or a change that grows every
+# image.
 FULL_LABEL = "ci:full"
 
 
@@ -492,8 +507,8 @@ class Tree:
         # them without naming them: linux-patcher is `default y if
         # BR2_LINUX_KERNEL` and hooks the kernel patch step of every board.
         # The graph below starts from what defconfigs write down and cannot
-        # see these, so classify() widens on them rather than narrowing to
-        # whichever boards happen to spell the symbol out.
+        # see these, so classify() treats them as shared code rather than
+        # narrowing to whichever boards happen to spell the symbol out.
         self.implicit = set()
         for path in sorted(p for pattern in PACKAGE_GLOBS
                            for p in glob.glob(f"{self.root}/{pattern}Config.in")):
@@ -524,7 +539,7 @@ class Tree:
         # order the install. Honouring that guard is what keeps an osdrv change
         # at its own family instead of all 43 HiSilicon boards. Any other
         # conditional is opaque to this parser, so the edge is taken
-        # unconditionally --- over-approximating widens, which is the safe way.
+        # unconditionally --- over-approximating is the safe way.
         self.depends = collections.defaultdict(list)   # package -> [(guard|None, package)]
         for path in sorted(p for pattern in PACKAGE_GLOBS
                            for p in glob.glob(f"{self.root}/{pattern}*.mk")):
@@ -644,6 +659,33 @@ class Tree:
                 if self.boards[b]["vendor_dir"] == vendor_dir
                 and self.boards[b]["family"] == family]
 
+    def sample(self, boards, room, picked=()):
+        """At most `room` of `boards`, standing in for all of them.
+
+        One per SoC family and per trait when that fits, else one per trait.
+        What the boards already `picked` prove is not proven again, but only
+        those among `boards` prove anything: the rest do not build the change.
+        """
+        def kinds(board, by_family):
+            info = self.boards[board]
+            family = {f"family:{info['vendor_dir']}/{info['family']}"} if by_family else set()
+            return info["traits"] | family
+
+        for by_family in (True, False):
+            left = set().union(*(kinds(b, by_family) for b in boards))
+            for board in set(picked) & set(boards):
+                left -= kinds(board, by_family)
+            chosen = []
+            while left:
+                best = max(sorted(boards), key=lambda b: (
+                    len(kinds(b, by_family) & left), b in self.smoke))
+                chosen.append(best)
+                left -= kinds(best, by_family)
+            if len(chosen) <= room:
+                break
+        # Each pick covers the most of what is left, so a cut drops the least.
+        return set(chosen[:room])
+
 
 # --------------------------------------------------------------------------
 # Classification
@@ -674,128 +716,85 @@ def classify(tree, changed, labels=(), event="pull_request", draft=False,
     if FULL_LABEL in labels:
         return _decision(list(tree.built), True, reason=f"{FULL_LABEL} label set")
 
-    # On a pull request the full matrix is the nightly one: a change that
-    # widens leaves the weekly boards to their weekly run. A weekly board this
-    # pull request adds to the matrix is the exception: nothing has built it
-    # yet, so it is built here rather than first on a Sunday.
-    full = list(tree.nightly)
-    if base_boards is not None and f".github/scripts/{SELECTOR}" in changed:
-        full += [b for b in tree.weekly if b not in base_boards]
-
     if draft:
         return _decision([], False, reason="draft pull request")
     if not changed:
-        return _decision(full, True, reason="no file list available")
+        return _decision(list(tree.smoke), True,
+                         reason="smoke set, not every board: no file list available")
 
-    boards, smoked = set(), None
+    # named: boards this pull request edits or adds, so it has to build them.
+    # reached: boards that build something it touches, which a sample can stand
+    # in for. shared: the first path that belongs to no board in particular.
+    named, reached, shared = set(), set(), None
     for path in changed:
         if DOCS.match(path) or MARKDOWN.match(path) or REVIEW_CONFIG.match(path) \
-                or REPO_META.match(path):
-            continue
-        if GITHUB_META.match(path):
+                or REPO_META.match(path) or GITHUB_META.match(path):
             continue
         workflow = WORKFLOW.match(path)
-        if workflow:
-            if workflow.group(1) in NO_BUILD_WORKFLOWS:
-                continue
-            if workflow.group(1) in SMOKE_WORKFLOWS:
-                boards.update(tree.smoke)
-                smoked = smoked or "CI plumbing"
-                continue
-            return _decision(full, True, reason=f"{path} affects every board")
+        if workflow and workflow.group(1) in NO_BUILD_WORKFLOWS:
+            continue
         script = GITHUB_SCRIPT.match(path)
-        if script:
-            if script.group(1) in NO_BUILD_SCRIPTS:
-                continue
-            if script.group(1) == SELECTOR and base_boards is not None:
-                # This file picks boards and changes no image. What an edit to
-                # it can break is the build steps (smoke) and a board it newly
-                # adds to the matrix, which nothing has ever built.
-                boards.update(tree.smoke)
-                boards.update(b for b in tree.built if b not in base_boards)
-                smoked = smoked or "CI plumbing"
-                continue
-            if script.group(1) in SMOKE_SCRIPTS:
-                boards.update(tree.smoke)
-                smoked = smoked or "CI plumbing"
-                continue
-            return _decision(full, True, reason=f"{path} affects every board")
+        if script and script.group(1) == SELECTOR and base_boards is not None:
+            # A board this adds to the matrix is one nothing has built yet.
+            named.update(b for b in tree.built if b not in base_boards)
+        if script and script.group(1) in NO_BUILD_SCRIPTS and \
+                (script.group(1) != SELECTOR or base_boards is not None):
+            continue
+        if script and script.group(1) in SCRIPT_BOARDS:
+            users = SCRIPT_BOARDS[script.group(1)]
+            named.update(b for b in tree.built if users.fullmatch(b))
+            continue
 
         defconfig = DEFCONFIG.match(path)
         if defconfig:
             # A defconfig outside ALL_BOARDS is never built, so it contributes
             # nothing --- the matrix, not the tree, decides what CI covers.
             if defconfig.group(1) in tree.built:
-                boards.add(defconfig.group(1))
+                named.add(defconfig.group(1))
             continue
 
         board_dir = BOARD_DIR.match(path)
         if board_dir:
             hits = tree.boards_for_family(board_dir.group(1), board_dir.group(2))
-            if hits:
-                boards.update(hits)
+            reached.update(hits)
+            if hits or (board_dir.group(1), board_dir.group(2)) in UNBUILT_FAMILIES:
                 continue
-            if (board_dir.group(1), board_dir.group(2)) in UNBUILT_FAMILIES:
-                continue
-            return _decision(full, True, reason=f"{path} is an unknown SoC family")
-
-        if path == PACKAGE_INDEX and index_packages is not None:
-            # Only source lines came or went. kconfig parses the index the same
-            # way for every board, so the smoke set proves the parse; the boards
-            # enabling a package that came or went prove the build. A package
-            # boards enable by default reaches every board.
-            if any(package in tree.implicit for package in index_packages):
-                return _decision(full, True,
-                                 reason=f"{path} sources a package boards enable by default")
-            for package in index_packages:
-                boards.update(tree.pull_request_boards_for_package(package))
-            boards.update(tree.smoke)
-            smoked = smoked or f"{path} source lines"
-            continue
 
         package_dir = PACKAGE_DIR.match(path)
         if package_dir:
-            if package_dir.group(1) in tree.implicit:
-                return _decision(full, True,
-                                 reason=f"{path} is a package boards enable by default")
             hits = tree.pull_request_boards_for_package(package_dir.group(1))
-            if hits:
-                boards.update(hits)
+            reached.update(hits)
+            # A package no board enables still reaches them all: external.mk
+            # includes every package's .mk and package/Config.in sources every
+            # Config.in, so a syntax error in it breaks every board alike. One
+            # that defaults on has more users than the graph can see.
+            if hits and package_dir.group(1) not in tree.implicit:
                 continue
-            # No board in the matrix enables this package -- but it cannot
-            # narrow to zero, and NOT_BUILT deliberately does not shortcut that.
-            # general/external.mk does
-            #     include $(sort $(wildcard $(BR2_EXTERNAL)/package/*/*.mk))
-            # and general/package/Config.in sources every Config.in, both
-            # unconditionally, so a syntax error in a package nothing enables
-            # still breaks make or kconfig for every board. That failure is the
-            # same on every board, though -- the parse does not depend on the
-            # defconfig -- so the smoke set proves it as well as 100 boards do.
-            # The global patch dirs, busybox and gcc are not like this: they
-            # change what every board compiles, so they still widen.
-            if package_dir.group(1) not in PACKAGE_NON_PACKAGES:
-                boards.update(tree.smoke)
-                smoked = smoked or "a package no matrix board builds"
-                continue
-            return _decision(full, True, reason=f"{path} reaches no board of its own")
 
-        # The overlay, the Makefile, general/scripts, general/linux, the
-        # Buildroot fragment, a vendor Config.in, this file --- or something
-        # new. Widen.
-        return _decision(full, True, reason=f"{path} affects every board")
+        if path == PACKAGE_INDEX:
+            for package in index_packages or ():
+                reached.update(tree.pull_request_boards_for_package(package))
 
+        # CI plumbing, the overlay, the Makefile, general/scripts, general/linux,
+        # the Buildroot fragment, the global patch dirs, busybox, a vendor
+        # Config.in --- or something new.
+        shared = shared or path
+
+    affected = named | reached
+    boards, reason = affected, "the affected boards"
+    if len(affected) > MAX_AFFECTED:
+        kept = named if len(named) <= MAX_AFFECTED else set()
+        boards = kept | tree.sample(affected, MAX_AFFECTED - len(kept), kept)
+        # Say so out loud when boards are left out: a green matrix then does
+        # not mean every affected board was proven.
+        reason = f"a sample of the {len(affected)} affected boards"
+    if shared:
+        reason = f"{reason}, plus the smoke set for {shared}" if affected \
+            else f"smoke set, not every board: {shared}"
+        boards = boards | set(tree.smoke)
     if not boards:
         return _decision([], False, reason="nothing that reaches a build")
-    if not smoked:
-        return _decision(sorted(boards), True, reason="narrowed to the affected boards")
-    # Say so out loud. These runs are the one case where a green matrix does not
-    # mean every board was proven, and a log line reading "narrowed to the
-    # affected boards" would misrepresent that.
-    if boards == set(tree.smoke):
-        return _decision(sorted(boards), True,
-                         reason=f"smoke set, not every board: {smoked} only")
-    return _decision(sorted(boards), True,
-                     reason=f"affected boards plus the smoke set for {smoked}")
+    return _decision(sorted(boards), True, reason=reason)
 
 
 def _decision(rows, needs_build, reason):
@@ -813,7 +812,7 @@ def package_index_change(patch):
     """The packages a diff of PACKAGE_INDEX adds or drops, or None.
 
     None unless every added and removed line is a package source line: any
-    other edit to the index (a menu, an if, a comment) widens as before.
+    other edit to the index (a menu, an if, a comment) is just shared code.
     """
     if not patch:
         return None
@@ -860,7 +859,7 @@ def changed_files_from_api():
             batch = json.load(response)
         files += [entry["filename"] for entry in batch]
         # The API omits "patch" for a diff it considers too large; then
-        # index_patch stays None and an edit to the index widens.
+        # index_patch stays None and an edit to the index gets SMOKE_BOARDS.
         index_patch = next((entry.get("patch") for entry in batch
                             if entry["filename"] == PACKAGE_INDEX), index_patch)
         # A rename drops the old path from the list; it may be the only thing
@@ -872,8 +871,8 @@ def changed_files_from_api():
         page += 1
         # The endpoint stops at 3000 files. Returning what we have would be a
         # partial list, and a partial list can only ever narrow the matrix too
-        # far --- so say we do not know, which the caller reads as "build
-        # everything".
+        # far --- so say we do not know, which the caller reads as "the smoke
+        # set".
         if page > 30:
             print("ci-matrix: PR exceeds the 3000-file listing limit", file=sys.stderr)
             return None, None
@@ -902,7 +901,7 @@ def all_boards_of(source):
 
 
 def base_all_boards():
-    """ALL_BOARDS at the PR's base revision, or None -- which widens."""
+    """ALL_BOARDS at the PR's base revision, or None."""
     repo = os.environ.get("GITHUB_REPOSITORY")
     token = os.environ.get("GH_TOKEN") or os.environ.get("GITHUB_TOKEN")
     sha = _event().get("pull_request", {}).get("base", {}).get("sha")
@@ -981,21 +980,17 @@ def self_test():
     base = f"{REPO_ROOT}/general/package"
     want = {d for d in os.listdir(f"{base}/all-patches")
             if d != "linux" and os.path.isdir(f"{base}/all-patches/{d}")}
-    #     Its own linux/ holds the kernel tarball's hash only, no patch.
     have, odd = set(), []
     for d in os.listdir(f"{base}/all-patches-nokernel"):
         p = f"{base}/all-patches-nokernel/{d}"
         if os.path.islink(p) and os.readlink(p) == f"../all-patches/{d}":
             have.add(d)
-        elif d == "linux" and not os.path.islink(p) and os.path.isdir(p) and \
-                os.listdir(p) == ["linux.hash"]:
-            continue
         else:
             odd.append(d)
     if want != have or odd:
         problems.append(
             f"general/package/all-patches-nokernel/ must link ../all-patches/<pkg> for "
-            f"every package but linux (linux/ holds linux.hash only): missing "
+            f"every package but linux: missing "
             f"{sorted(want - have)}, extra {sorted((have - want) | set(odd))}")
 
     # 3. Same contract for packages. This is the check that catches a defconfig
@@ -1006,7 +1001,7 @@ def self_test():
             if tree.symbols_of.get(package):
                 problems.append(
                     f"general/package/{package}/ now declares a Config.in symbol; it is "
-                    f"listed in PACKAGE_NON_PACKAGES and would stop widening")
+                    f"listed in PACKAGE_NON_PACKAGES and would stop being shared code")
             continue
         if not tree.symbols_of.get(package):
             problems.append(
@@ -1044,49 +1039,51 @@ def self_test():
             problems.append(
                 f"{name} is both a no-build and a smoke {where}; the no-build "
                 f"list wins and the smoke entry never fires")
-    # A renamed or deleted entry stops matching and silently widens. Harmless,
-    # but it is a list of names that no longer describe anything.
+    # A renamed or deleted entry stops matching. Harmless, but it is a list of
+    # names that no longer describe anything.
     for names, directory in [(NO_BUILD_WORKFLOWS | SMOKE_WORKFLOWS, "workflows"),
-                             (NO_BUILD_SCRIPTS | SMOKE_SCRIPTS, "scripts")]:
+                             (NO_BUILD_SCRIPTS | SMOKE_SCRIPTS | set(SCRIPT_BOARDS), "scripts")]:
         for name in sorted(names):
             if not os.path.exists(os.path.join(REPO_ROOT, ".github", directory, name)):
                 problems.append(
                     f".github/{directory}/{name} is classified but does not exist")
     # Every file under .github/scripts and .github/workflows is classified.
-    # An unlisted one widens, which is safe but costs a full matrix on every
-    # push of every PR that touches it -- so make the PR that adds it decide.
+    # An unlisted one builds the smoke set on every push of every PR that
+    # touches it -- so make the PR that adds it decide.
     for names, directory in [(NO_BUILD_WORKFLOWS | SMOKE_WORKFLOWS, "workflows"),
-                             (NO_BUILD_SCRIPTS | SMOKE_SCRIPTS | WIDEN_ON_PURPOSE,
-                              "scripts")]:
+                             (NO_BUILD_SCRIPTS | SMOKE_SCRIPTS | set(SCRIPT_BOARDS), "scripts")]:
         for name in sorted(os.listdir(os.path.join(REPO_ROOT, ".github", directory))):
             if os.path.isfile(os.path.join(REPO_ROOT, ".github", directory, name)) \
                     and name not in names:
                 problems.append(
                     f".github/{directory}/{name} is not classified; add it to the "
-                    f"no-build or smoke list, or it widens every PR to the full matrix")
+                    f"no-build or smoke list, or it builds the smoke set on every PR")
     if len(tree.smoke) >= len(tree.built):
         problems.append("SMOKE_BOARDS is not smaller than the full matrix")
+    largest = max(len(tree.boards_for_family(tree.boards[b]["vendor_dir"],
+                                             tree.boards[b]["family"])) for b in tree.built)
+    if largest > MAX_AFFECTED:
+        problems.append(f"MAX_AFFECTED is below the largest family ({largest} boards)")
     covered = set().union(*(tree.boards[b]["traits"] for b in tree.smoke)) \
         if tree.smoke else set()
-    # The weekly boards are left out: a CI-plumbing change does not build them,
+    # The weekly boards are left out: a shared change does not build them,
     # so their traits are proven by the weekly run, not by the smoke set.
     for trait in sorted(set().union(*(tree.boards[b]["traits"] for b in tree.nightly))):
         if trait not in covered:
             problems.append(
-                f"no board in SMOKE_BOARDS has {trait}; a CI-plumbing change "
+                f"no board in SMOKE_BOARDS has {trait}; a shared change "
                 f"would go unproven for it")
 
-    # 5. The narrowing must be sound: what is not recognised as one SoC's own
-    #    has to come back with the full matrix, and what is has to come back
-    #    with exactly the boards that build it.
-    full = len(tree.nightly)
+    # 5. The narrowing must be sound: what is recognised as some boards' own has
+    #    to come back with exactly those, or with a sample of them over the
+    #    limit, and what is not has to come back with the smoke set.
     smoke = len(tree.smoke)
     cases = [
         # Vendor packages narrow to the families that enable them.
         (["general/package/hisilicon-osdrv-hi3516ev200/files/script/load_hisilicon"],
          8, "osdrv narrows to its family"),
         (["general/package/hisilicon-opensdk/hisilicon-opensdk.mk"],
-         60, "opensdk spans HiSilicon and Goke"),
+         20, "opensdk: one of its 60 boards per HiSilicon and Goke family"),
         (["general/package/goke-osdrv-gk7205v200/Config.in"], 7, "goke osdrv"),
         (["general/package/hisilicon-osdrv-hi3520dv200/files/script/load_hisilicon"],
          1, "single-board osdrv"),
@@ -1097,9 +1094,13 @@ def self_test():
         (["general/package/uclibc-compat/src/uclibc-compat-static.c"],
          5, "reached via .mk _DEPENDENCIES"),
         (["general/package/sigmastar-osdrv-sensors/Config.in"],
-         23, "reached via Config.in select"),
-        # Shared packages narrow too, just barely.
-        (["general/package/majestic/majestic.mk"], 121, "majestic is nearly everywhere"),
+         6, "reached via Config.in select: one of its 28 boards per family"),
+        # Too many families for one board each: one per kind of build.
+        (["general/package/majestic/majestic.mk"], 13, "a sample of majestic's 122 boards"),
+        (["general/package/motors/Config.in", "general/package/motors/motors.mk"],
+         11, "a sample of motors' 100 boards (#3342)"),
+        # A script that only the HiSilicon neo boards run.
+        ([".github/scripts/clock_gates_reviewed.txt"], 8, "the clock gate review"),
         # Board configs and kernel configs.
         (["br-ext-chip-goke/configs/gk7205v200_lite_defconfig"], 1, "one defconfig"),
         (["br-ext-chip-hisilicon/board/hi3516ev200/hi3516ev300.generic.config"],
@@ -1117,36 +1118,36 @@ def self_test():
         (["br-ext-chip-allwinner/configs/v83x_lite_defconfig",
           "general/package/hisilicon-osdrv-hi3520dv200/files/script/load_hisilicon"],
          2, "a weekly defconfig beside a nightly board's package"),
-        # Everything shared, global, or unknown widens.
-        (["Makefile"], full, "build system"),
-        (["general/openipc.fragment"], full, "fragment appended to every defconfig"),
-        (["general/overlay/etc/init.d/rcS"], full, "overlay ships in every rootfs"),
-        (["general/scripts/rootfs_script.sh"], full, "post-build hook"),
-        (["general/package/Config.in"], full, "package registry"),
+        # Everything shared, global, or unknown gets the smoke set.
+        (["Makefile"], smoke, "build system"),
+        (["general/openipc.fragment"], smoke, "fragment appended to every defconfig"),
+        (["general/overlay/etc/passwd"], smoke, "overlay ships in every rootfs"),
+        (["general/overlay/usr/sbin/sysupgrade", ".github/scripts/test_sysupgrade.sh"],
+         smoke, "an overlay script and its test"),
+        (["general/scripts/rootfs_script.sh"], smoke, "post-build hook"),
+        (["general/package/Config.in"], smoke, "package registry"),
         (["general/package/all-patches/gcc/11.4.0/0001-libsanitizer-musl-compat.patch"],
-         full, "BR2_GLOBAL_PATCH_DIR applies to every build"),
-        (["general/package/busybox/busybox.config"], full, "every defconfig points at it"),
+         smoke, "BR2_GLOBAL_PATCH_DIR applies to every build"),
+        (["general/package/busybox/busybox.config"], smoke, "every defconfig points at it"),
         # external.mk includes every package's .mk and Config.in sources every
         # Config.in, so a package nothing enables can still break every board.
-        # ...but the parse is the same on every board, so the smoke set proves it.
         (["general/package/rtl8188eus-openipc/rtl8188eus-openipc.mk"],
-         smoke, "a package no board enables is proven by the smoke set"),
+         smoke, "a package no board enables"),
         (["general/package/legacy/datalink/files/tweaksys"],
          smoke, "a nested legacy package no board enables"),
         (["general/package/legacy/sigmastar-motors/Config.in"],
          1, "a nested legacy package narrows to the board enabling it"),
-        (["general/package/legacy/Config.in"], full, "a file directly in legacy/"),
+        (["general/package/legacy/Config.in"], smoke, "a file directly in legacy/"),
         # A package whose symbol defaults on is built by boards that never
-        # name it, which the graph cannot see: it must not fall to the smoke set.
+        # name it, which the graph cannot see.
         (["general/package/linux-patcher/linux-patcher.mk"],
-         full, "a package enabled by a Kconfig default widens"),
-        (["general/package/all-patches/busybox/0001-x.patch"],
-         full, "the global patch dir is no package, and widens"),
-        (["br-ext-chip-hisilicon/external.mk"], full, "vendor external tree"),
-        ([".github/scripts/ci-matrix.py"], full,
-         "this file, with no base revision to compare against, widens"),
-        ([".github/workflows/some-new-thing.yml"], full, "an unknown workflow widens"),
-        ([".github/scripts/some-new-thing.sh"], full, "an unknown script widens"),
+         len(set(tree.smoke) | set(tree.boards_for_package("linux-patcher"))),
+         "a package enabled by a Kconfig default"),
+        (["br-ext-chip-hisilicon/external.mk"], smoke, "vendor external tree"),
+        ([".github/scripts/ci-matrix.py"], smoke, "this file, not knowing what it adds"),
+        ([".github/workflows/some-new-thing.yml"], smoke, "an unknown workflow"),
+        ([".github/scripts/some-new-thing.sh"], smoke, "an unknown script"),
+        ([], smoke, "no file list"),
         # CI plumbing gets the smoke set: it cannot change image content, only
         # whether the steps still run.
         ([".github/workflows/build.yml"], smoke, "the build workflow smoke-tests"),
@@ -1154,14 +1155,18 @@ def self_test():
         ([".github/workflows/build.yml", ".github/workflows/qodo-gate.yml"],
          smoke, "smoke plus something that never builds"),
         ([".github/workflows/build.yml", "general/overlay/etc/passwd"],
-         full, "smoke loses to anything that changes an image"),
-        ([".github/workflows/build.yml", ".github/scripts/ci-matrix.py"],
-         full, "smoke loses to the selector itself"),
+         smoke, "two shared paths are one smoke set"),
         ([".github/workflows/build.yml", "general/package/goke-osdrv-gk7205v200/x"],
          len(set(tree.smoke) | set(tree.boards_for_package("goke-osdrv-gk7205v200"))),
          "smoke unions with a narrowed package"),
-        (["general/package/hisilicon-osdrv-hi3516ev200/x", "general/overlay/etc/passwd"],
-         full, "one shared path widens the whole set"),
+        (["general/package/motors/motors.mk", "general/overlay/etc/passwd"],
+         smoke + 1, "a wide package's sample is mostly smoke boards"),
+        (["br-ext-chip-anyka/board/ak3918ev300/x", "general/overlay/etc/passwd"],
+         smoke + 8, "a shared path does not crowd out the family beside it"),
+        (["br-ext-chip-hisilicon/configs/hi3516dv100_lite_defconfig", "Makefile"],
+         smoke + 1, "one board plus the build system builds that board"),
+        ([f"{tree.boards[b]['vendor_dir']}/configs/{b}_defconfig" for b in tree.nightly],
+         13, "a sample for an edit to every defconfig"),
         # Nothing that reaches a build.
         (["README.md"], 0, "readme"),
         (["docs/anything.md"], 0, "docs"),
@@ -1204,63 +1209,72 @@ def self_test():
           "general/package/goke-osdrv-gk7205v200/Config.in"], 7, "rules plus SoC code"),
         # ...and the same names anywhere else, or with anything appended, are
         # not them. Unanchored these would skip CI for whatever they really are.
-        (["LICENSES/vendor.txt"], full, "LICENSES/ is not the licence file"),
-        (["READMEgenerator.c"], full, "README prefix is not a readme"),
+        (["LICENSES/vendor.txt"], smoke, "LICENSES/ is not the licence file"),
+        (["READMEgenerator.c"], smoke, "README prefix is not a readme"),
         (["general/package/majestic/README.md"],
-         121, "markdown inside a package is that package"),
+         13, "markdown inside a package is that package"),
         (["br-ext-chip-hisilicon/board/hi3516ev200/NOTES.md"],
          8, "markdown inside a board dir is that family"),
         (["general/scripts/pr_compliance_checklist.yaml"],
-         full, "same name under general/ is not the checklist"),
-        ([".pr_agent.toml.orig"], full, "a merge leftover is not the config"),
-        (["tools/.pr_agent.toml"], full, "same name in a subdirectory is not the config"),
-        (["general/.gitignore"], full, "a .gitignore under general/ is not the root one"),
-        ([".gitignore.bak"], full, "a backup is not the ignore file"),
+         smoke, "same name under general/ is not the checklist"),
+        ([".pr_agent.toml.orig"], smoke, "a merge leftover is not the config"),
+        (["tools/.pr_agent.toml"], smoke, "same name in a subdirectory is not the config"),
+        (["general/.gitignore"], smoke, "a .gitignore under general/ is not the root one"),
+        ([".gitignore.bak"], smoke, "a backup is not the ignore file"),
     ]
     for paths, expected, what in cases:
         got = len(classify(tree, paths)["rows"])
         if got != expected:
             problems.append(f"{what}: expected {expected} rows, got {got}")
+        if got > MAX_AFFECTED + smoke:
+            problems.append(f"{what}: a PR builds {got} boards")
 
-    # 5b. An edit to this file builds the smoke set, plus whatever it adds to
-    #     the matrix, when the base revision's ALL_BOARDS is known.
+    # 5a. Every package's pull request stays within the limit, builds only
+    #     boards that build the package, and leaves out no kind of build.
+    for package in sorted(tree.symbols_of):
+        users = set(tree.pull_request_boards_for_package(package))
+        if not users or package in tree.implicit:
+            continue
+        for extra in ([], ["Makefile"]):
+            got = set(classify(tree, [f"general/package/{package}/x"] + extra)["rows"])
+            if len(got) > MAX_AFFECTED + (smoke if extra else 0):
+                problems.append(f"a change to {package} builds {len(got)} boards")
+            if not extra and not got <= users:
+                problems.append(f"a change to {package} builds {sorted(got - users)}, "
+                                f"which do not enable it")
+            if len(users) <= MAX_AFFECTED and not users <= got:
+                problems.append(f"a change to {package} skips {sorted(users - got)}")
+            missing = set().union(*(tree.boards[b]["traits"] for b in users)) - \
+                set().union(set(), *(tree.boards[b]["traits"] for b in got & users))
+            if missing:
+                problems.append(f"a change to {package} leaves out {sorted(missing)}")
+
+    # 5b. An edit to this file builds only what it adds to the matrix, when the base revision's ALL_BOARDS is known.
     selector = [".github/scripts/ci-matrix.py"]
     newest = tree.built[-1]
     for base, expected, what in [
-            (set(tree.built), set(tree.smoke), "selector edit adding no board"),
-            (set(tree.built) - {newest}, set(tree.smoke) | {newest},
-             "selector edit adding a board builds it too")]:
+            (set(tree.built), set(), "selector edit adding no board"),
+            (set(tree.built) - {newest}, {newest},
+             "selector edit adding a board builds it")]:
         got = set(classify(tree, selector, base_boards=base)["rows"])
         if got != expected:
             problems.append(f"{what}: expected {sorted(expected)}, got {sorted(got)}")
-    if len(classify(tree, selector + ["general/overlay/etc/passwd"],
-                    base_boards=set(tree.built))["rows"]) != full:
-        problems.append("selector edit plus an overlay file must still widen")
     added = set(tree.built) - {WEEKLY_BOARDS[0]}
     if set(classify(tree, selector + ["general/overlay/etc/passwd"],
-                    base_boards=added)["rows"]) != set(tree.nightly) | {WEEKLY_BOARDS[0]}:
-        problems.append("a widening PR that adds a weekly board must build it too")
+                    base_boards=added)["rows"]) != set(tree.smoke) | {WEEKLY_BOARDS[0]}:
+        problems.append("a shared change that adds a weekly board must build it too")
     # 5c. A change to the package index made only of source lines builds the
     #     boards enabling those packages plus the smoke set; anything else in
-    #     it, or a diff we could not read, widens.
-    index = [PACKAGE_INDEX]
+    #     it, or a diff we could not read, builds the smoke set.
     line = 'source "$BR2_EXTERNAL_GENERAL_PATH/package/{}/Config.in"'
-    package = next(p for p in sorted(tree.symbols_of)
-                   if p not in tree.implicit and tree.pull_request_boards_for_package(p)
+    package = next(p for p in sorted(tree.symbols_of) if p not in tree.implicit
+                   and len(tree.pull_request_boards_for_package(p)) <= MAX_AFFECTED
                    and set(tree.pull_request_boards_for_package(p)) - set(tree.smoke))
     expected = set(tree.smoke) | set(tree.pull_request_boards_for_package(package))
-    got = set(classify(tree, index, index_packages={package})["rows"])
+    got = set(classify(tree, [PACKAGE_INDEX], index_packages={package})["rows"])
     if got != expected:
         problems.append(f"index source line for {package}: expected "
                         f"{sorted(expected)}, got {sorted(got)}")
-    if len(classify(tree, index)["rows"]) != full:
-        problems.append("an index edit with no readable diff must widen")
-    if tree.implicit and len(classify(
-            tree, index, index_packages={sorted(tree.implicit)[0]})["rows"]) != full:
-        problems.append("an index source line for a default-on package must widen")
-    if len(classify(tree, index + ["general/overlay/etc/passwd"],
-                    index_packages={package})["rows"]) != full:
-        problems.append("an index source line plus an overlay file must still widen")
     for patch, want, what in [
             (f"@@ -1,2 +1,3 @@\n {line.format('a')}\n+{line.format(package)}\n",
              {package}, "an added source line"),
@@ -1391,15 +1405,18 @@ def main():
             try:
                 changed, index_patch = changed_files_from_api()
             except (urllib.error.URLError, OSError, ValueError) as exc:
-                # Never fail the run over this; an empty list means full matrix.
-                print(f"ci-matrix: cannot list PR files ({exc})", file=sys.stderr)
+                # A guess would go green without building what the PR changes.
+                # CI Gate fails with this job; re-running it is the fix.
+                print(f"ci-matrix: cannot list PR files, re-run this job ({exc})",
+                      file=sys.stderr)
+                return 1
             if changed and f".github/scripts/{SELECTOR}" in changed:
                 try:
                     base_boards = base_all_boards()
                 except (urllib.error.URLError, OSError, ValueError) as exc:
-                    # None: an edit to this file then widens, as it always did.
-                    print(f"ci-matrix: cannot read the base {SELECTOR} ({exc})",
-                          file=sys.stderr)
+                    print(f"ci-matrix: cannot read the base {SELECTOR}, re-run "
+                          f"this job ({exc})", file=sys.stderr)
+                    return 1
 
     decision = classify(tree, changed or [], labels, event, draft, base_boards,
                         package_index_change(index_patch), nightly, weekday)

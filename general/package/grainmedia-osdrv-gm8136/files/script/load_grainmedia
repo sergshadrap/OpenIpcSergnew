@@ -4,10 +4,6 @@ config_path=/etc/sensors
 video_frontend=ov2715
 video_system=NTSC
 
-# temporary hax, we need to know resolution before inserting sensor...
-resolution=$(fw_printenv -n resolution)
-resolution=${resolution:=720p}
-
 # Support video_front_end: ov2710, ov2715, ov9712, ov9715, ov9714, ov9732, ov5653
 # Support video_front_end: mt9m034, ar0130, ar0140, ar0330, ar0331, ps5230
 # Support video_front_end: imx222, imx238, imx236, imx238
@@ -66,6 +62,17 @@ fps=30
 elif [ "$video_system" == "PAL" ]; then
 pwr_freq=1
 fps=25
+fi
+
+# The video memory layout, needed before the sensor driver is in. With the
+# 720p one a larger encoder gets no buffer, and the camera has no video.
+resolution=$(fw_printenv -n resolution)
+if [ -z "$resolution" ]; then
+	case "$video_frontend" in
+		ov2710 | ov2715 | ps5230 | ar0330 | ar0331 | imx222 | imx236) resolution=1080p ;;
+		ov9710 | ov9712 | ov9715) resolution=800p ;;
+		*) resolution=720p ;;
+	esac
 fi
 
 rm -f /etc/sensors/gmlib.cfg
@@ -128,16 +135,18 @@ case "$video_frontend" in
     ;;
 "ov9715" | "ov9712" | "ov9710")
     codec_max_width=1280
-    codec_max_height=720
+    codec_max_height=800
+    # the whole array does not fit the 720p layout
+    [ "$resolution" = "720p" ] && codec_max_height=720
     if [ "$video_system" == "NTSC" ]; then
         insmod fisp328.ko cfg_path=/etc/sensors/isp328_ov9715.cfg
         insmod fisp_algorithm.ko pwr_freq=0
-        insmod fisp_ov9715.ko sensor_w=1280 sensor_h=720 fps=30 mirror=1 flip=1
+        insmod fisp_ov9715.ko sensor_w=1280 sensor_h=$codec_max_height fps=30 mirror=1 flip=1
 
     elif [ "$video_system" == "PAL" ]; then
         insmod fisp328.ko cfg_path=/etc/sensors/isp328_ov9715.cfg
         insmod fisp_algorithm.ko pwr_freq=1
-        insmod fisp_ov9715.ko sensor_w=1280 sensor_h=720 fps=25 mirror=1 flip=1
+        insmod fisp_ov9715.ko sensor_w=1280 sensor_h=$codec_max_height fps=25 mirror=1 flip=1
     fi
     ;;
 "ov9732")
@@ -331,10 +340,6 @@ devmem 0x9a100030 32 0xDF000f04
 # uncomment below to disable jpeg
 #devmem 0x90c00044 32 0x00000007
 #devmem 0x90c000b4 32 0xFFD374F0 #close SD card and mjpeg
-
-if [ "$chipid" == "8135" ]; then
-    devmem 0x90b00010 32 0x14040000 #close audio
-fi
 
 #devmem 0x96105440 32 0x01500000
 #devmem 0x96105438 32 0x01500000

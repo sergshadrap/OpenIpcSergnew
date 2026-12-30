@@ -89,6 +89,12 @@ gpio-motors 20 10 30
 gpio-motors -20 10 30
 ```
 
+Only one move runs at a time. A move started while another is still running
+does nothing, prints `another move is in progress - not moving` and exits with
+status 1. A move that cannot check for another one, because the system is out of
+memory for example, does not run either. `gpio-motors status` works during a
+move.
+
 ## End switches (optional)
 
 Heads with end switches can stop on them instead of running into the
@@ -147,6 +153,20 @@ fw_setenv ptz_select_invert 1
 ```
 Without `ptz_select_invert`, or with `0`, nothing changes. Ignored on 8-pin
 heads. Any other value keeps the default and prints a message.
+
+## Inverted axis (optional)
+
+On a 5-pin shared-coil head both axes use the same four phases, so reordering
+`ptz_gpio` cannot turn one axis round. Name it instead:
+```
+fw_setenv ptz_invert tilt
+```
+`pan`, `tilt` or both, space separated. Only the coil sequence of that axis
+runs the other way: a positive move still reads the `+` switch in
+`ptz_limits`, and the end-stop messages still name the direction that was
+asked for, so an inverted axis keeps its end-stop protection. Without
+`ptz_invert` nothing changes. A value that is not pan or tilt inverts nothing
+and prints a message.
 
 ## More info
 

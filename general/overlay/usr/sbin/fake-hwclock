@@ -19,6 +19,9 @@
 FILE="/etc/fake-hwclock.data"
 LOCK="/var/run/fake-hwclock.lock"
 PIDFILE="/var/run/fake-hwclock.pid"
+# An RTC that only counts (Ingenic A1): its distance from the date is kept here
+RTC_OFFSET="/sys/class/rtc/rtc0/device/offset_seconds"
+OFFSET_FILE="/etc/rtc-offset"
 
 # Optional override: INTERVAL=<seconds> (0 disables periodic saves).
 [ -r /etc/default/fake-hwclock ] && . /etc/default/fake-hwclock
@@ -63,6 +66,26 @@ interval() {
 	esac
 }
 
+# /dev/rtc0 is the kernel's RTC class; the Xiongmai SoCs' open_rtc has its
+# own /dev/rtc. It sets the system clock from the chip as it loads, on the
+# XM8520D and XM8536D every 10 minutes too: a chip left wrong takes ntpd's
+# time away again.
+save_rtc() {
+	dev=/dev/rtc0
+	[ -e "$dev" ] || dev=/dev/rtc
+	[ -e "$dev" ] || return 0
+	hwclock -w -u -f "$dev" 2> /dev/null
+	[ -e "$RTC_OFFSET" ] || return 0
+	# A second or two of drift is not worth a flash write
+	new=$(cat "$RTC_OFFSET" 2> /dev/null) || return 0
+	old=$(cat "$OFFSET_FILE" 2> /dev/null)
+	if [ -n "$old" ]; then
+		moved=$((new - old))
+		[ "${moved#-}" -gt 2 ] || return 0
+	fi
+	echo "$new" > "$OFFSET_FILE"
+}
+
 # save [periodic] - checkpoint the clock. Serialised with flock because the
 # ntpd hook and the fallback daemon can fire together; the lock lives in a
 # subshell so it is released the moment the write is done - an exec-opened
@@ -84,7 +107,7 @@ do_save() {
 		fi
 		[ "$now" -gt "$last" ] || exit 0
 		echo "$now" > "$FILE"
-		[ -e /dev/rtc0 ] && hwclock -w -u -f /dev/rtc0 2> /dev/null
+		save_rtc
 		exit 0
 	) 9> "$LOCK"
 }
@@ -97,6 +120,7 @@ do_save() {
 # clock backwards to a stale RTC when this runs again on a restart.
 do_load() {
 	best=$(saved_epoch)
+	[ -e "$RTC_OFFSET" ] && [ -s "$OFFSET_FILE" ] && cat "$OFFSET_FILE" > "$RTC_OFFSET"
 	rtc=$(cat /sys/class/rtc/rtc0/since_epoch 2> /dev/null)
 	case "$rtc" in
 		'' | *[!0-9]*) ;;
@@ -143,6 +167,11 @@ do_ntp_event() {
 	case "$1" in
 		step | stratum)
 			do_save
+			# A synced clock is right even when it is behind the checkpoint
+			# (a battery RTC that ran fast, a clock stepped back): do_save
+			# keeps the checkpoint forward-only and skips the RTC then, so
+			# the RTC is written here regardless.
+			save_rtc
 			;;
 		periodic)
 			do_save periodic

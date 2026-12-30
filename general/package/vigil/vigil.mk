@@ -17,6 +17,17 @@ VIGIL_LICENSE_FILES = LICENSE third_party/lvgl/LICENCE.txt \
 
 VIGIL_CONF_OPTS = -DBUILD_TESTING=OFF
 
+# vigil's version is the date of its last commit, with the commit's short hash.
+# The sources unpacked here have no .git, so both come from the clone they were
+# made from: Buildroot's download cache, or VIGIL_OVERRIDE_SRCDIR. Read when
+# vigil is configured, after the download; without a clone vigil takes the
+# date from its files.
+VIGIL_CLONE = $(or $(VIGIL_OVERRIDE_SRCDIR),$(VIGIL_DL_DIR)/git)
+VIGIL_COMMIT = $(shell test -e $(VIGIL_CLONE)/.git && \
+	TZ=UTC git -C $(VIGIL_CLONE) log -1 --abbrev=7 \
+	--date=format-local:%y.%m.%d --format='-DVIGIL_DATE=%cd -DVIGIL_HASH=%h')
+VIGIL_CONF_OPTS += $(VIGIL_COMMIT)
+
 ifeq ($(BR2_PACKAGE_HISILICON_OSDRV_HI3536DV100),y)
 # Built against the SDK headers openhisilicon carries and the shared libmpi.so
 # family hisilicon-osdrv-hi3536dv100 ships, both Hi3536DV100_SDK_V2.0.2.0, so
@@ -90,6 +101,16 @@ VIGIL_CONF_OPTS += \
 	-DSIGMASTAR_LIB_DIR=$(SIGMASTAR_OSDRV_INFINITY2M_PKGDIR)/files/lib
 endif
 
+ifeq ($(BR2_PACKAGE_INGENIC_A1MEDIA),y)
+# Ingenic A1: openingenic's decoder and scaler library, the kernel's DRM
+# driver through libdrm, and its sound cards through ALSA. The library is
+# linked in: ingenic-a1media puts only its tools on the board.
+VIGIL_DEPENDENCIES = ingenic-a1media libdrm alsa-lib
+VIGIL_CONF_OPTS += \
+	-DVIGIL_PLATFORM=a1 \
+	-DA1MEDIA_LIBRARY=$(STAGING_DIR)/usr/lib/liba1media.a
+endif
+
 ifeq ($(BR2_PACKAGE_OPENNOVATEK),y)
 # Novatek (NT98331, NT98332, ...): the open libhdal and its headers that
 # opennovatek installs into staging, built for the board's family.
@@ -116,6 +137,10 @@ VIGIL_DEPENDENCIES += mbedtls-openipc
 
 # Camera sound: AAC (faad2, GPL-2.0-or-later) and Opus (libopus, BSD).
 VIGIL_DEPENDENCIES += faad2 opus
+
+# RTMP pushes: the cameras' G.711 or Opus as AAC (vo-aacenc, Apache-2.0);
+# rtmps:// through mbedTLS (mbedtls-openipc, above).
+VIGIL_DEPENDENCIES += vo-aacenc
 
 # RAID: md and its personalities as modules (none of them in the kernel's
 # image, which the bootloaders of these boards read only 2 MB of), and

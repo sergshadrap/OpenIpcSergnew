@@ -81,8 +81,8 @@ and put it where the next `make` finds it.
 
 ### Add a WiFi driver to a board
 
-Most images ship no driver for your dongle because a driver is often 1.5 MB and a board may have
-5120 KB of rootfs in total.
+Most images ship no driver for your dongle because a driver is often 1.5 MB and an 8 MB board has
+7552 KB for the kernel and the rootfs together.
 
 1. Find the package: `general/package/` carries `rtl8188fu-openipc`, `rtl8189fs-openipc`,
    `rtl88x2eu-openipc`, `aic8800-openipc`, `atbm-wifi` and others. `make package` lists them all.
@@ -116,19 +116,33 @@ Wiki: [firmware-sensors](https://github.com/OpenIPC/wiki/blob/master/en/firmware
 3. **Register it with CI.** A new defconfig must be added to `ALL_BOARDS` in
    `.github/scripts/ci-matrix.py`, or to `UNBUILT_BOARDS` / `UNBUILT_FAMILIES` *with a reason*.
    `ci-matrix.py --self-test` is a merge gate and will fail the pull request otherwise.
+4. **A kernel with a device tree supports `dtoverlay=` from the first pull request.** Set
+   `CONFIG_OF_DTOVERLAY=y` in the board's kernel config. A new kernel branch gets the code first:
+   port `drivers/of/dtoverlay.c`, with its hooks in `drivers/of/fdt.c`, from the branch nearest in
+   version (`grainmedia-gm8126` for 7.x, `rockchip-rk35xx` for 6.1, `ambarella-s3l` for 3.10). If the
+   platform edits its tree early in boot, or reads memory nodes of its own there, an overlay must not
+   undo that. `check-dtoverlay.py` is a merge gate for this; a kernel without a device tree passes it.
 
 Anything that should apply to every board goes in `general/openipc.fragment`, which `make
 defconfig` concatenates with the board defconfig — not into a hundred separate files.
 
 ### Make an image fit flash
 
-The caps are enforced by `CHECK_SIZE` in the `Makefile` and come from the image layout:
+NOR boards ship one image, `firmware.bin`: the uImage, then the squashfs at the next 64 KB, in one
+`firmware` partition that the kernel splits at boot. **Only the whole is bounded. There is no
+separate cap on the kernel or the rootfs**, and a kernel over 2048 KB is fine: OpenIPC's U-Boot
+finds the images on the flash and reads the kernel's real size. Do not cut a kernel down or move
+options to modules to fit a slot. The fixed 2048 KB + 5120 KB slots are retired; `sysupgrade` still
+knows them only to move old cameras off them. The exceptions are `gm8126` and `dm36x`, whose
+kernels cannot split yet.
 
-| Layout | Caps |
+`CHECK_SIZE` in the `Makefile` enforces the caps:
+
+| Image | Cap |
 | --- | --- |
-| 8 MB NOR | 2048 KB kernel + 5120 KB squashfs |
-| 16 MB NOR | 2048 KB kernel + 8192 KB squashfs |
-| NAND (UBI) | 16384 KB rootfs, plus a 4096 KB kernel on vendors that flash one separately |
+| 8 MB NOR, `firmware.bin` | 7552 KB: the chip, less 320 KB of boot area and 320 KB for the smallest overlay |
+| 16 MB NOR, `firmware.bin` | 15744 KB, by the same sum |
+| NAND | the `repack` target has the number for each kind of image |
 
 `make BOARD=<board> size-report` shows what is taking the space. A board within 32 KB of its cap
 prints a headroom warning — that is a real signal, not noise: several boards sit close enough
@@ -150,6 +164,40 @@ directory into its kernel, and the camera's owner picks theirs with `fw_setenv d
 (several: `a,b`, a whole tree only first) and a reboot. Neither can change `/memory` or
 `/reserved-memory`, and the bootloader's `/chosen` always wins. If a name is missing or does not
 apply, the kernel logs why and boots the family's tree unchanged.
+On Novatek, the Allwinner V83x and the Ambarella S3L the tree comes from the bootloader and has no
+symbols: an overlay there names its nodes by path (`&{/i2c@f0220000}`), not by label. On Novatek it
+cannot change `/hdal-memory/media` either, and on the S3L not `iavmem` or `fbmem`.
+On the RV1109/RV1126 only OpenIPC's U-Boot (the NAND images) passes the variable on. An eMMC camera
+keeps the vendor U-Boot, and `fw_setenv` there writes a file that U-Boot never reads, so an owner
+cannot pick an overlay on it.
+The S3L has no OpenIPC U-Boot at all, so `fw_setenv` picks nothing there. A builder profile whose
+kernel carries its own tree and command line names the overlay in its `CONFIG_CMDLINE`.
+
+Before you reach for anything else to describe a board:
+
+- **What an overlay replaces.** A pin function, a clock or a controller's mode that one board needs
+  goes in its overlay. Not a kernel module, not `devmem` in an init script, `muxes.sh` or
+  `customizer.sh`, not a patch to the family's `.dts` carried in OpenIPC/builder, and not a U-Boot
+  build of its own.
+- **Selecting it.** The board's `customizer.sh` in OpenIPC/builder runs `fw_setenv dtoverlay <name>`
+  and ends with `(sleep 3 ; reboot -f) &`, as `fh8626v100_lite_tenda-cp3-v22` does. A vendor U-Boot,
+  or an OpenIPC one from before the variable, does not pass it on: `cat /proc/cmdline` must show
+  `dtoverlay=`. If the profile has its own kernel config, that needs `CONFIG_OF_DTOVERLAY=y` too.
+- **What every board could use is not an overlay.** A clock that can stay on, a missing `compatible`
+  or a driver bug is fixed for the whole family, in its shared tree or driver.
+- **A clock that several devices share is changed on all of them.** A driver may read the rate once,
+  at probe. The Reolink E1 profile switched the PWM clock with `devmem` later, and its IR LEDs ran
+  at 144 kHz instead of 20 (OpenIPC/builder#368).
+- **A whole tree needs the same `/reserved-memory`** as the family's, or the kernel refuses it. A
+  board that needs another one gets its own image: on Anyka, `CONFIG_AK_OPENIPC_DTB` in its builder
+  profile. A whole tree also costs every camera of the family about 8 KB of kernel.
+- **`devmem` is still right in two cases**, with a comment that says which: the family's kernel
+  config has no `CONFIG_OF_DTOVERLAY=y` (the rest have no device tree at all: `hi3516cv100` lite,
+  `gm8136`, `xm530`, `gk710x`), or a vendor module resets the pad after boot. A pad
+  used as a GPIO often needs neither, because the kernel switches it when the GPIO is taken: read
+  the pad's register before and after `gpio set`.
+- **Test it in QEMU or on the board** and look for `dtoverlay: applied <name>` in `dmesg`. An
+  overlay that compiles can still be refused at boot.
 
 ### Change or add a package
 
@@ -195,6 +243,8 @@ Summarised from `pr_compliance_checklist.yaml`; the reasoning is in `best_practi
 - **`*_SITE` points at an OpenIPC-org repository or a documented upstream**, never a personal
   fork, and a `*_VERSION` bump never becomes less specific than the pin it replaces — a full
   40-character SHA for anything new. `Config.in` help text must name the URL the `.mk` fetches.
+- **No board wiring outside the device tree** where the kernel takes overlays. See *Add a device
+  tree overlay* above.
 - **No board-specific value in shared files.** A sensor name, I2C address, GPIO number,
   resolution, MAC prefix or IP literal does not belong in `general/overlay/` or in a shared
   `load_<vendor>` default. Extending a `load_<vendor>` case arm, or adding a sensor to a
@@ -237,9 +287,9 @@ in its own header, and `build-summary.py --self-test` only matters if you edit `
 git diff --name-only origin/master | python3 .github/scripts/ci-matrix.py --stdin
 ```
 
-A change to `general/package/Config.in` builds every board unless the selector can see that it
-only adds or drops `source` lines. CI reads that from the pull request's diff. To get the same
-answer locally, pass the diff:
+A change to `general/package/Config.in` that only adds or drops `source` lines also builds boards
+that enable those packages. CI reads that from the pull request's diff. To get the same answer
+locally, pass the diff:
 
 ```sh
 git diff origin/master -- general/package/Config.in > /tmp/index.diff
@@ -372,9 +422,12 @@ the first time.
 ## CI
 
 `.github/scripts/ci-matrix.py` derives the build matrix from the paths a pull request touches,
-using the real Kconfig `select` and `_DEPENDENCIES` graph. Recognising a path can only *narrow*
-the matrix; shared code, the overlay, the build system and anything it has never heard of widen
-back to everything. A misclassification therefore costs runner time, never coverage.
+using the real Kconfig `select` and `_DEPENDENCIES` graph. A pull request never builds every
+board. It builds the affected ones, or a sample of them above `MAX_AFFECTED`, plus the smoke set
+(one board per way the build can differ) for shared code, the overlay, the build system and
+anything the script has never heard of. The nightly builds the rest, so a green pull request does
+not prove every board. For a change that needs that, such as one that grows every image, a
+maintainer sets the `ci:full` label.
 
 Two things worth knowing before you open the pull request:
 

@@ -5,7 +5,7 @@
 ################################################################################
 
 HISILICON_OPENSDK_SITE = $(call github,openipc,openhisilicon,$(HISILICON_OPENSDK_VERSION))
-HISILICON_OPENSDK_VERSION = 3a6a4591fb2b422ef5954748303e379f0ee7b9ba
+HISILICON_OPENSDK_VERSION = 670d4cb14627bc2fe1b8f5cade0bb8646fe75557
 
 HISILICON_OPENSDK_LICENSE = GPL-3.0
 HISILICON_OPENSDK_LICENSE_FILES = LICENSE
@@ -260,6 +260,7 @@ HISILICON_OPENSDK_SENSORS_hi3516cv300 = \
 	omnivision_ov2718_2a/libsns_ov2718_2a \
 	smartsens_sc2235/libsns_sc2235 \
 	sony_imx290/libsns_imx290 \
+	sony_imx291/libsns_imx291 \
 	sony_imx307/libsns_imx307 \
 	sony_imx323/libsns_imx323 \
 	sony_imx385/libsns_imx385
@@ -343,7 +344,8 @@ HISILICON_OPENSDK_SENSORS_hi3519dv500 = \
 	smart_sc450ai/libsns_sc450ai \
 	smart_sc850sl/libsns_sc850sl \
 	sony_imx347_slave/libsns_imx347_slave \
-	sony_imx515/libsns_imx515
+	sony_imx515/libsns_imx515 \
+	sony_imx664/libsns_imx664
 
 # gk7205v500 builds the V4 drivers (sensor/hi3516ev200) against the XMedia
 # API. Only the sensors this family's boards carry are installed: the lite
